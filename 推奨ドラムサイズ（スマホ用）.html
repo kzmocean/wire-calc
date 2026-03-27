@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ワイヤ収納計算ドラム逆引き検索</title>
+<!-- PWA設定の読み込み -->
+<link rel="manifest" href="manifest.json">
+<script>
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js');
+  }
+</script>
+
+    <style>
+        :root { --bg: #f8fafc; --accent: #28a745; --border: #333; }
+        body { font-family: "Helvetica Neue", Arial, sans-serif; background: var(--bg); margin: 0; padding: 10px; color: #333; }
+        .app-container { max-width: 500px; margin: 0 auto; background: #fff; border-radius: 20px; padding: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        h1 { font-size: 1.1rem; text-align: center; margin-bottom: 20px; font-weight: bold; color: #2c3e50; }
+
+        /* 入力セクション */
+        .input-group { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+        .label { font-size: 1rem; font-weight: bold; flex: 1; }
+        
+        .counter-container { display: flex; align-items: center; gap: 8px; }
+        .btn-step { background: #e2e8f0; border: none; width: 40px; height: 40px; border-radius: 10px; font-size: 1.2rem; font-weight: bold; cursor: pointer; }
+        .btn-step:active { background: #cbd5e1; }
+
+        .input-field { 
+            width: 120px; 
+            padding: 12px 5px; 
+            border: 2px solid var(--border); 
+            border-radius: 12px; 
+            text-align: center; 
+            font-size: 1.2rem; 
+            font-weight: bold; 
+            background: #fff;
+        }
+        .input-field:focus { border-color: var(--accent); outline: none; background: #f0fff4; }
+
+        /* 結果テーブル */
+        .result-container { overflow-x: auto; margin-top: 15px; border-radius: 12px; border: 1px solid #ddd; }
+        table { width: 100%; border-collapse: collapse; min-width: 450px; table-layout: fixed; }
+        th, td { border: 1px solid #eee; padding: 12px 4px; text-align: center; font-size: 0.85rem; }
+        th { background: #fdfdfd; font-weight: bold; width: 28%; }
+        .header-cell { background: #f1f5f9; font-weight: bold; }
+        
+        .val-bold { font-weight: bold; color: #000; font-size: 0.95rem; }
+        .unit { font-size: 0.75rem; color: #64748b; margin-left: 1px; }
+        .yoyu-val { color: var(--accent); font-weight: bold; }
+        .error-msg { text-align: center; padding: 40px; color: #ef4444; font-weight: bold; background: #fff; }
+    </style>
+</head>
+<body>
+
+<div class="app-container">
+    <h1>ワイヤ収納計算ドラム逆引き検索</h1>
+
+    <!-- 目標長さ（100m単位ボタン付き） -->
+    <div class="input-group">
+        <div class="label">目標長さ(m)</div>
+        <div class="counter-container">
+            <button class="btn-step" onclick="stepLength(-100)">-</button>
+            <input type="number" id="targetLen" class="input-field" value="4500" inputmode="decimal" oninput="updateUI()" onkeydown="handleEnter(event, 'ds')">
+            <button class="btn-step" onclick="stepLength(100)">+</button>
+        </div>
+    </div>
+
+    <!-- ワイヤ径 -->
+    <div class="input-group">
+        <div class="label">ワイヤ径(mm)</div>
+        <input type="number" id="ds" class="input-field" value="11.4" step="0.1" inputmode="decimal" oninput="updateUI()" onkeydown="handleEnter(event, 'unitW')">
+    </div>
+
+    <!-- 重量 -->
+    <div class="input-group">
+        <div class="label">重量(kg/m)</div>
+        <input type="number" id="unitW" class="input-field" value="0.4" step="0.01" inputmode="decimal" oninput="updateUI()" onkeydown="handleEnter(event, 'targetLen')">
+    </div>
+
+    <div id="tableWrapper" class="result-container">
+        <!-- JSで生成 -->
+    </div>
+</div>
+
+<script>
+// 全ドラムマスターデータ
+const drumMaster = [
+    {id:"L3-1", D:520, d:300, B:328, w:12}, {id:"L5-1", D:670, d:400, B:428, w:21}, {id:"L7-4", D:1000, d:500, B:528, w:41}, 
+    {id:"L9-7", D:1300, d:700, B:654, w:96}, {id:"L9-8", D:1350, d:700, B:654, w:101}, {id:"L10-3", D:1350, d:800, B:654, w:108}, 
+    {id:"L10-4", D:1400, d:800, B:654, w:113}, {id:"L11-1", D:1400, d:800, B:780, w:137}, {id:"L12-5", D:1600, d:900, B:780, w:173}, 
+    {id:"L13-7", D:1800, d:1000, B:780, w:214}
+];
+
+// 100m単位での増減
+function stepLength(val) {
+    const input = document.getElementById('targetLen');
+    let current = parseFloat(input.value) || 0;
+    input.value = Math.max(0, current + val);
+    updateUI();
+}
+
+// Enterキーでのフォーカス移動
+function handleEnter(event, nextId) {
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        const nextElement = document.getElementById(nextId);
+        nextElement.focus();
+        if (nextElement.tagName === 'INPUT') nextElement.select();
+    }
+}
+
+function calculate(drum, ds, target, unitW) {
+    const safetyH = ds * 2; // 安全余裕
+    const effD = drum.D - safetyH;
+    const turns = Math.floor(drum.B / ds);
+    let totalL = 0, layers = 0, cD = drum.d + ds;
+
+    while(cD <= effD) {
+        totalL += (cD * Math.PI * turns) / 1000;
+        cD += (ds * 0.866 * 2);
+        layers++;
+    }
+    return { 
+        maxL: Math.floor(totalL), 
+        yoyu: Math.floor(totalL - target), 
+        totalW: Math.floor((totalL * unitW) + drum.w),
+        layers: layers 
+    };
+}
+
+function updateUI() {
+    const target = parseFloat(document.getElementById('targetLen').value) || 0;
+    const ds = parseFloat(document.getElementById('ds').value) || 1;
+    const unitW = parseFloat(document.getElementById('unitW').value) || 0;
+
+    const candidates = drumMaster.map(d => ({ ...d, res: calculate(d, ds, target, unitW) }))
+        .filter(d => d.res.maxL >= target)
+        .sort((a, b) => a.res.maxL - b.res.maxL)
+        .slice(0, 3);
+
+    const wrapper = document.getElementById('tableWrapper');
+    if (candidates.length === 0) {
+        wrapper.innerHTML = '<div class="error-msg">適合するドラムが見つかりません。</div>';
+        return;
+    }
+
+    const rowConfigs = [
+        { label: "推奨ドラム", key: "id", unit: "" },
+        { label: "つば径", key: "D", unit: "mm" },
+        { label: "胴 径", key: "d", unit: "mm" },
+        { label: "内 幅", key: "B", unit: "mm" },
+        { label: "ドラム自重", key: "w", unit: "kg" },
+        { label: "最大収納長さ", key: "maxL", unit: "m", isRes: true },
+        { label: "余 裕", key: "yoyu", unit: "m", isRes: true },
+        { label: "総重量", key: "totalW", unit: "kg", isRes: true },
+        { label: "巻 層", key: "layers", unit: "層", isRes: true }
+    ];
+
+    let tableHtml = '<table><thead><tr><th style="border:none;">,</th><th class="header-cell">第1候補</th><th class="header-cell">第2候補</th><th class="header-cell">第3候補</th></tr></thead><tbody>';
+    
+    rowConfigs.forEach(row => {
+        tableHtml += `<tr><th>${row.label}</th>`;
+        for(let i=0; i<3; i++) {
+            const c = candidates[i];
+            let val = "-", cls = "val-bold";
+            if(c) {
+                val = (row.isRes ? c.res[row.key] : c[row.key]).toLocaleString();
+                if(row.key === 'yoyu') cls = "yoyu-val";
+            }
+            tableHtml += `<td class="${cls}">${val}<span class="unit">${row.unit}</span></td>`;
+        }
+        tableHtml += '</tr>';
+    });
+
+    wrapper.innerHTML = tableHtml + '</tbody></table>';
+}
+
+updateUI();
+</script>
+</body>
+</html>
